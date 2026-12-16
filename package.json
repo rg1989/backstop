@@ -1,7 +1,7 @@
 {
   "name": "backstop",
   "version": "0.2.1",
-  "description": "When one AI model refuses, Claude Code carries on with the next one on your list.",
+  "description": "Runs Claude Code on a list of models you choose. When one refuses or fails, the next one carries on.",
   "type": "module",
   "bin": { "backstop": "bin/backstop.mjs" },
   "scripts": { "test": "node --test" },
