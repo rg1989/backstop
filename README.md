@@ -59,6 +59,7 @@ Changes apply to the next message, also in sessions that are already open.
 |---|---|
 | `backstop claude` | Starts Claude Code through backstop. Anything you add is passed on, for example `backstop claude --continue` |
 | `backstop ui` | Opens the settings page in your browser |
+| `backstop setup` | Runs the first setup again, with your current models and order filled in |
 | `backstop serve` | Runs backstop for other tools that accept Claude's format, at `http://127.0.0.1:4141`. Use `--port` for another port |
 | `backstop help` | Lists all commands |
 

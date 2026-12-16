@@ -10,6 +10,7 @@ const HELP = `backstop: when one model refuses, the next one on your list carrie
 
   backstop claude [...]      start Claude Code through backstop
   backstop ui                open the settings page
+  backstop setup             connect and order your models step by step
   backstop serve             run it for other tools (--port, 4141 by default)
 
   backstop list              show your models in order
@@ -73,17 +74,18 @@ async function runClaude(args) {
   child.on("exit", code => process.exit(code ?? 1));
 }
 
-async function serve(port, open) {
-  const url = `http://127.0.0.1:${port}`;
+// `open` is the part of the page to open in the browser, or null to only run.
+async function serve(port, open = null) {
+  let url = `http://127.0.0.1:${port}`;
   try {
-    await listen(port);
+    url = `http://127.0.0.1:${(await listen(port)).address().port}`;
     console.log(`backstop is running at ${url}\nPress Ctrl+C to stop.`);
   } catch (e) {
     if (e.code !== "EADDRINUSE") throw e;
     const ours = await fetch(`${url}/backstop/state`).then(r => r.ok, () => false);
-    if (!ours || !open) throw new Error(`Port ${port} is already in use. Try another one with --port`);
+    if (!ours || open === null) throw new Error(`Port ${port} is already in use. Try another one with --port`);
   }
-  if (open) openBrowser(url);
+  if (open !== null) openBrowser(url + open);
 }
 
 // Reads a key without showing it. Also works with a pipe.
@@ -110,8 +112,9 @@ async function main([command = "help", ...rest]) {
   switch (command) {
     case "help": case "--help": case "-h": return console.log(HELP);
     case "list": return show(config.load());
-    case "ui": return serve(port, true);
-    case "serve": return serve(port, false);
+    case "ui": return serve(port, "");
+    case "setup": return serve(port, "/#setup");
+    case "serve": return serve(port);
     case "move": return change(config.move(config.load(), name, Number(place)));
     case "on": case "off": return change(config.setOn(config.load(), name, command === "on"));
     case "remove": return change(forgetUnused(config.remove(config.load(), name)));

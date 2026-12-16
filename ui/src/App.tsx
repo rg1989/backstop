@@ -19,13 +19,13 @@ export function App() {
   const refresh = useCallback(() => getState().then(s => {
     setState(s);
     setStopped(false);
-    setSetup(old => old ?? !s.setup);
+    setSetup(old => old ?? (!s.setup || location.hash === "#setup"));
   }, () => setStopped(true)), []);
   useEffect(() => { refresh(); const t = setInterval(refresh, 2000); return () => clearInterval(t); }, [refresh]);
 
   return <>
     {stopped && <p role="alert" className="border-b bg-warn/10 px-4 py-2 text-center text-xs text-warn">backstop has stopped, so changes can't be saved. Start it again with: backstop ui</p>}
-    {state && (setup ? <Setup state={state} refresh={refresh} onDone={() => setSetup(false)} /> : <Settings state={state} refresh={refresh} runSetup={() => setSetup(true)} />)}
+    {state && (setup ? <Setup state={state} refresh={refresh} onDone={() => { history.replaceState(null, "", "/"); setSetup(false); }} /> : <Settings state={state} refresh={refresh} runSetup={() => setSetup(true)} />)}
   </>;
 }
 

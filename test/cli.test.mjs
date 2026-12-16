@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 const bin = fileURLToPath(new URL("../bin/backstop.mjs", import.meta.url));
@@ -77,4 +77,17 @@ test("setup never holds up Claude Code in a script", t => {
   t.after(() => fs.rmSync(dir, { recursive: true }));
   fs.writeFileSync(path.join(dir, "claude"), "#!/bin/sh\necho started\n", { mode: 0o755 });
   assert.equal(run(["claude", "-p", "x"], { PATH: `${dir}:${process.env.PATH}` }).stdout.trim(), "started");
+});
+
+test("backstop setup opens the setup again, also when it was done before", async t => {
+  const run = home(t);
+  fs.writeFileSync(path.join(run.dir, "config.json"), JSON.stringify({ judge: null, setup: true, models: [] }));
+  const opened = path.join(run.dir, "opened");
+  for (const name of ["open", "xdg-open"]) fs.writeFileSync(path.join(run.dir, name), `#!/bin/sh\necho "$1" > "${opened}"\n`, { mode: 0o755 });
+  const child = spawn(process.execPath, [bin, "setup", "--port", "0"], { stdio: "ignore", env: { PATH: `${run.dir}:${process.env.PATH}`, HOME: run.dir, BACKSTOP_HOME: run.dir, BACKSTOP_KEYS: "file" } });
+  t.after(() => child.kill());
+  for (let i = 0; i < 50 && !(fs.existsSync(opened) && fs.readFileSync(opened, "utf8")); i++) await new Promise(r => setTimeout(r, 100));
+  const url = fs.readFileSync(opened, "utf8").trim();
+  assert.match(url, /^http:\/\/127\.0\.0\.1:[1-9]\d*\/#setup$/);
+  assert.equal((await fetch(url)).status, 200);
 });
