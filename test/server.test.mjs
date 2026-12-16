@@ -193,3 +193,27 @@ test("the log has codes, not content", async t => {
   assert.deepEqual(Object.keys(s.log[0]).sort(), ["kind", "model", "next", "time", "why"]);
   assert.ok(!JSON.stringify(s.log).includes("private words"));
 });
+
+test("half an answer never gets through, even when nothing else works", async t => {
+  const s = await setup(t, { a: [{ body: toSse(msg(say("half an answer"))).split("event: message_delta")[0] }], b: [{ body: toSse(msg(say("odd"), "OTHER")) }] });
+  const { text, said } = await s.ask();
+  assert.ok(!text.includes("half an") && !text.includes("odd"));
+  assert.match(said, /a: reply broke off/); assert.match(said, /b: OTHER/);
+});
+
+test("Claude gets the request untouched, with its own sign-in, and its answer comes back byte for byte", async t => {
+  const s = await setup(t, { a: [answer("a")] });
+  const real = globalThis.fetch, raw = toSse(msg([{ type: "thinking", thinking: "t", signature: "claude-sig" }, ...say("from claude")]));
+  let sent;
+  t.after(() => (globalThis.fetch = real));
+  globalThis.fetch = (url, init) => String(url).startsWith("https://api.anthropic.com") ? (sent = { url, ...init }, Promise.resolve(new Response(raw))) : real(url, init);
+  s.setConfig(c => ({ ...c, models: [{ name: "claude", format: "claude", url: "https://api.anthropic.com", model: null, key: null, on: true }, ...c.models] }));
+  const { text } = await s.ask({ context_management: { edits: [] }, thinking: { type: "adaptive" } });
+  assert.equal(text, raw);
+  assert.equal(sent.url, "https://api.anthropic.com/v1/messages?beta=true");
+  assert.equal(sent.headers.authorization, "Bearer my-claude-login");
+  assert.equal(sent.headers["anthropic-beta"], "oauth");
+  const body = JSON.parse(sent.body);
+  assert.equal(body.model, "claude-opus-5-5");
+  assert.deepEqual([body.context_management, body.thinking, body.metadata], [{ edits: [] }, { type: "adaptive" }, { user_id: "account-7" }]);
+});

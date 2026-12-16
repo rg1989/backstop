@@ -15,6 +15,16 @@ export const defaults = () => ({
   ],
 });
 
+// `backstop add gemini` is enough for these.
+export const presets = {
+  gemini: { format: "openai", url: "https://generativelanguage.googleapis.com/v1beta/openai", model: "gemini-pro-latest", key: "GEMINI_API_KEY" },
+  openai: { format: "openai", url: "https://api.openai.com/v1", model: "gpt-6.1-sol", key: "OPENAI_API_KEY" },
+  openrouter: { format: "openai", url: "https://openrouter.ai/api/v1", model: "openrouter/auto", key: "OPENROUTER_API_KEY" },
+  deepseek: { format: "claude", url: "https://api.deepseek.com/anthropic", model: "deepseek-v4-pro", key: "DEEPSEEK_API_KEY" },
+  glm: { format: "claude", url: "https://api.z.ai/api/anthropic", model: "glm-5.4", key: "ZAI_API_KEY" },
+  ollama: { format: "openai", url: "http://localhost:11434/v1" },
+};
+
 export function load(file = configFile()) {
   if (!fs.existsSync(file)) return defaults();
   try {
@@ -57,7 +67,7 @@ export function remove(config, name) {
 }
 
 export function setJudge(config, name) {
-  if (name) find(config, name);
+  if (name && !config.models[find(config, name)].model) throw new Error(`${name} can't be the judge, because it has no fixed model. Pick another one`);
   return { ...config, judge: name || null };
 }
 
@@ -74,3 +84,6 @@ export function add(config, { name, url, model, key = null, format = "openai", c
 
 export const state = (model, env = process.env) =>
   !model.on ? "off" : model.key && !env[model.key] ? `needs ${model.key}` : "ready";
+
+// Claude itself, with whatever sign-in Claude Code already has.
+export const usesClaudeLogin = m => m.format === "claude" && !m.key && new URL(m.url).hostname === "api.anthropic.com";

@@ -32,7 +32,7 @@ No dependencies, Node 20 or later.
   - `quota`: go on, and rest that model until its reset time.
   - `down`, `auth`: go on, and rest that model for a minute.
   - `toolong`: from the session's current model, return it so the agent compacts. From a fallback, skip.
-- **All failed:** if any model refused, the agent gets a message listing each reason. Otherwise it gets the first model's own error.
+- **All failed:** if every model only sent an ordinary provider error, the agent gets the first one. Otherwise it gets a message listing each reason.
 - **Thinking blocks** are signed by the model that wrote them. Signatures are tagged with the model's name on the way in, and only the owner gets them back.
 - **No rewording.** Every model gets the same request. backstop never edits a prompt to get past a filter.
 

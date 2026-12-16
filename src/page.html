@@ -1,1 +1,63 @@
-<!doctype html><title>backstop</title>
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>backstop</title>
+<style>
+  :root { color-scheme: light dark; --line: light-dark(#e3e3e0, #33342f); --dim: light-dark(#6b6b66, #9a9a92); --ok: light-dark(#1f7a45, #62c48a); --warn: light-dark(#9a5b00, #e0a64a); --bg: light-dark(#fff, #1c1d1a); }
+  body { font: 13px/1.4 system-ui, sans-serif; background: var(--bg); max-width: 560px; margin: 24px auto; padding: 0 16px; }
+  h1, h2 { font-size: 13px; margin: 0 0 6px; } h2 { margin-top: 20px; }
+  ol, ul { list-style: none; margin: 0; padding: 0; }
+  li { display: flex; align-items: center; gap: 8px; padding: 5px 4px; border-bottom: 1px solid var(--line); }
+  #models li { cursor: grab; } li.drag { opacity: .4; } li.off .name, li.off .model { color: var(--dim); }
+  .n { width: 14px; color: var(--dim); text-align: right; } .name { font-weight: 600; } .model, .when { color: var(--dim); }
+  .model { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ready { color: var(--ok); } .needs { color: var(--warn); }
+  button { font: inherit; color: var(--dim); background: none; border: 0; padding: 0 4px; cursor: pointer; } button:disabled { opacity: .25; cursor: default; }
+  select { font: inherit; } input { margin: 0; } #error { color: var(--warn); } #log li { gap: 12px; } .why { flex: 1; }
+</style>
+<h1>Order</h1>
+<ol id="models"></ol>
+<p><label>Polite refusals are checked by <select id="judge"></select></label></p>
+<p id="error" role="alert"></p>
+<h2>Recent switches</h2>
+<ul id="log"></ul>
+<script>
+const $ = id => document.getElementById(id);
+const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
+let last = "", dragged = null;
+
+async function post(action, body) {
+  const res = await fetch(`/backstop/${action}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  $("error").textContent = res.ok ? "" : (await res.json()).error.message;
+  await refresh();
+}
+
+function row(m, i, all) {
+  const step = (label, to, text) => el("button", { ariaLabel: `Move ${m.name} ${label}`, textContent: text, disabled: to < 1 || to > all.length, onclick: () => post("move", { name: m.name, place: to }) });
+  const toggle = el("input", { type: "checkbox", checked: m.on, ariaLabel: `Use ${m.name}`, onchange: e => post("on", { name: m.name, on: e.target.checked }) });
+  const li = el("li", { draggable: true, className: m.on ? "" : "off" }, toggle, el("span", { className: "n", textContent: i + 1 }), el("span", { className: "name", textContent: m.name }),
+    el("span", { className: "model", textContent: m.model }), el("span", { className: m.state.split(" ")[0], textContent: m.state }), step("up", i, "↑"), step("down", i + 2, "↓"));
+  li.ondragstart = () => { dragged = m.name; li.classList.add("drag"); };
+  li.ondragend = () => { dragged = null; last = ""; refresh(); };
+  li.ondragover = e => e.preventDefault();
+  li.ondrop = e => { e.preventDefault(); const name = dragged; dragged = null; if (name && name !== m.name) post("move", { name, place: i + 1 }); };
+  return li;
+}
+
+async function refresh() {
+  if (dragged) return;
+  const text = await fetch("/backstop/state").then(r => r.text(), () => "");
+  if (!text) return void ($("error").textContent = "backstop has stopped. Run: backstop ui");
+  if (text === last) return;
+  last = text;
+  const s = JSON.parse(text);
+  $("models").replaceChildren(...s.models.map(row));
+  $("judge").replaceChildren(new Option("wording only", ""), ...s.models.filter(m => m.canJudge).map(m => new Option(m.name, m.name, false, m.name === s.judge)));
+  $("log").replaceChildren(...(s.log.length ? s.log.map(e => el("li", {}, el("span", { className: "when", textContent: new Date(e.time).toLocaleString([], { dateStyle: "short", timeStyle: "short" }) }),
+    el("span", { className: "name", textContent: e.model }), el("span", { className: "why", textContent: e.why }), el("span", { textContent: e.next ? `→ ${e.next}` : "no model left" }))) : [el("li", { className: "when", textContent: "None yet" })]));
+}
+$("judge").onchange = e => post("judge", { name: e.target.value || null });
+refresh(); setInterval(refresh, 3000);
+</script>
+</html>

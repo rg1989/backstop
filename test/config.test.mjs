@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { defaults, load, save, move, setOn, add, remove, state } from "../src/config.mjs";
+import { defaults, load, save, move, setOn, add, remove, setJudge, state } from "../src/config.mjs";
 
 const names = c => c.models.map(m => m.name);
 const three = () => ({ ...defaults(), models: ["a", "b", "c"].map(name => ({ name, format: "claude", url: "https://x.test", model: "m", key: "K", on: true })) });
@@ -42,6 +42,12 @@ test("a model without its key is not ready", () => {
   assert.equal(state(m, {}), "needs K");
   assert.equal(state(m, { K: "x" }), "ready");
   assert.equal(state({ ...m, on: false }, {}), "off");
+});
+
+test("the judge must be a model backstop can name", () => {
+  assert.throws(() => setJudge(defaults(), "claude"), /judge/);
+  assert.equal(setJudge(defaults(), "glm").judge, "glm");
+  assert.equal(setJudge(defaults(), null).judge, null);
 });
 
 test("saving and loading, for this user only", () => {

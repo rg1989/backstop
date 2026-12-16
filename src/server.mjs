@@ -5,7 +5,7 @@ import { randomUUID } from "node:crypto";
 import { readReply, verdict, toSse } from "./reply.mjs";
 import { toOpenai, fromOpenai } from "./openai.mjs";
 import { politeNo } from "./judge.mjs";
-import { move, setOn, setJudge, state } from "./config.mjs";
+import { move, setOn, setJudge, state, usesClaudeLogin } from "./config.mjs";
 
 const NOTICE = "↪ backstop: ";
 const REFUSED = new Set(["refusal", "unknown", "empty"]); // about the request, so the session moves for good
@@ -13,7 +13,6 @@ const KEPT = new Set(["text", "image", "document", "tool_use", "tool_result", "t
 const page = new URL("./page.html", import.meta.url);
 const pause = ms => new Promise(r => setTimeout(r, ms));
 
-const usesClaudeLogin = m => m.format === "claude" && !m.key && new URL(m.url).hostname === "api.anthropic.com";
 const listOf = content => typeof content === "string" ? [{ type: "text", text: content }] : content;
 
 // What one model gets to see of the conversation.
@@ -141,8 +140,9 @@ export function createServer({ load, save, env = process.env, log, readLog, ping
       log({ time: new Date().toISOString(), model: model.name, kind: v.kind, why: v.why, next: order[i + 1]?.name ?? null });
     }
     if (!failures.length) return { reply: { status: 400, error: { type: "invalid_request_error", message: "backstop has no model that is on and has its key. Run: backstop list" }, headers: new Headers() } };
-    if (!failures.some(f => f.kind === "refusal")) return { reply: failures[0].reply };
-    const text = `${NOTICE}no model on your list would do this.\n\n${failures.map(f => `- ${f.model}: ${f.why}`).join("\n")}`;
+    const clean = f => f.reply.error && f.kind !== "refusal"; // a plain provider error, safe to hand on
+    if (failures.every(clean)) return { reply: failures[0].reply };
+    const text = `${NOTICE}no model on your list gave an answer.\n\n${failures.map(f => `- ${f.model}: ${f.why}`).join("\n")}`;
     return { reply: { status: 200, headers: new Headers(), message: { id: `msg_${randomUUID()}`, type: "message", role: "assistant", model: "backstop", content: [{ type: "text", text }], stop_reason: "end_turn", usage: { input_tokens: 0, output_tokens: 0 } } } };
   }
 
