@@ -1,6 +1,6 @@
 # backstop
 
-When one AI model refuses or fails, Claude Code carries on with the next model on your list, in the same session.
+backstop runs Claude Code on a list of models you choose. When one refuses or fails, the next one carries on in the same session. Claude itself is optional.
 
 <img src="docs/images/switch.png" width="780" alt="Claude Code working on a bug. One line says: backstop: demo stopped (refusal: test) → glm. Below it, the bug is fixed.">
 
@@ -29,7 +29,7 @@ The first time, a short setup opens in your browser. After that, Claude Code sta
 2. **Order:** drag them into the order you want.
 3. **Start:** Claude Code opens in your terminal.
 
-Claude uses the sign-in Claude Code already has. If you leave Claude out, you don't need a Claude account. API keys that are already in your shell, such as `ZAI_API_KEY`, are found for you.
+Claude uses the sign-in Claude Code already has. If you leave Claude out, your requests go only to the other models, but a brand-new Claude Code install still shows its own login screen the first time you open it. API keys that are already in your shell, such as `ZAI_API_KEY`, are found for you.
 
 ## Settings page
 
