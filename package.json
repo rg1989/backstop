@@ -1,0 +1,10 @@
+{
+  "name": "backstop",
+  "version": "0.1.0",
+  "description": "When one AI model refuses, Claude Code carries on with the next one on your list.",
+  "type": "module",
+  "bin": { "backstop": "bin/backstop.mjs" },
+  "scripts": { "test": "node --test" },
+  "engines": { "node": ">=20" },
+  "license": "MIT"
+}
