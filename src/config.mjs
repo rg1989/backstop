@@ -15,14 +15,14 @@ export const defaults = () => ({
   ],
 });
 
-// `backstop add gemini` is enough for these.
+// `backstop add gemini` is enough for these. `keys` is the page where you create a key.
 export const presets = {
-  gemini: { format: "openai", url: "https://generativelanguage.googleapis.com/v1beta/openai", model: "gemini-pro-latest", key: "GEMINI_API_KEY" },
-  openai: { format: "openai", url: "https://api.openai.com/v1", model: "gpt-6.1-sol", key: "OPENAI_API_KEY" },
-  openrouter: { format: "openai", url: "https://openrouter.ai/api/v1", model: "openrouter/auto", key: "OPENROUTER_API_KEY" },
-  deepseek: { format: "claude", url: "https://api.deepseek.com/anthropic", model: "deepseek-v4-pro", key: "DEEPSEEK_API_KEY" },
-  glm: { format: "claude", url: "https://api.z.ai/api/anthropic", model: "glm-5.4", key: "ZAI_API_KEY" },
-  ollama: { format: "openai", url: "http://localhost:11434/v1" },
+  gemini: { label: "Gemini", format: "openai", url: "https://generativelanguage.googleapis.com/v1beta/openai", model: "gemini-pro-latest", key: "GEMINI_API_KEY", keys: "https://aistudio.google.com/apikey" },
+  openai: { label: "OpenAI", format: "openai", url: "https://api.openai.com/v1", model: "gpt-6.1-sol", key: "OPENAI_API_KEY", keys: "https://platform.openai.com/api-keys" },
+  openrouter: { label: "OpenRouter", format: "openai", url: "https://openrouter.ai/api/v1", model: "openrouter/auto", key: "OPENROUTER_API_KEY", keys: "https://openrouter.ai/settings/keys" },
+  deepseek: { label: "DeepSeek", format: "claude", url: "https://api.deepseek.com/anthropic", model: "deepseek-v4-pro", key: "DEEPSEEK_API_KEY", keys: "https://platform.deepseek.com/api_keys" },
+  glm: { label: "GLM (Z.ai)", format: "claude", url: "https://api.z.ai/api/anthropic", model: "glm-5.4", key: "ZAI_API_KEY", keys: "https://z.ai/manage-apikey/apikey-list" },
+  ollama: { label: "Ollama (local)", format: "openai", url: "http://localhost:11434/v1" },
 };
 
 export function load(file = configFile()) {
@@ -42,7 +42,7 @@ export function save(config, file = configFile()) {
   return config;
 }
 
-function find(config, name) {
+export function find(config, name) {
   const i = config.models.findIndex(m => m.name === name);
   if (i < 0) throw new Error(`There is no model called ${name}. You have: ${config.models.map(m => m.name).join(", ")}`);
   return i;
@@ -53,6 +53,12 @@ export function move(config, name, place) {
   const models = [...config.models];
   const [m] = models.splice(find(config, name), 1);
   models.splice(place - 1, 0, m);
+  return { ...config, models };
+}
+
+export function order(config, names) {
+  const models = names.map(n => config.models[find(config, n)]);
+  if (new Set(names).size !== config.models.length || names.length !== config.models.length) throw new Error("The new order must name every model once");
   return { ...config, models };
 }
 
@@ -71,15 +77,36 @@ export function setJudge(config, name) {
   return { ...config, judge: name || null };
 }
 
+function check(m) {
+  if (!/^[a-z0-9][a-z0-9._-]{0,39}$/i.test(m.name ?? "")) throw new Error("Give the model a short name made of letters, numbers, dots and dashes");
+  if (!/^https?:\/\//.test(m.url ?? "") || !URL.canParse(m.url)) throw new Error("The address must start with http:// or https://");
+  if (!m.model) throw new Error("Say which model to ask for, for example --model gpt-5");
+  if (!["claude", "openai"].includes(m.format)) throw new Error("The format is claude or openai");
+  if (m.key && !/^[A-Z_][A-Z0-9_]*$/.test(m.key)) throw new Error("--key takes the name of an environment variable, such as OPENAI_API_KEY, not the key itself");
+  if (m.context && !(Number.isInteger(m.context) && m.context > 0)) throw new Error("The context size is a number of tokens");
+  const { context, ...rest } = m;
+  return { ...rest, url: m.url.replace(/\/+$/, ""), ...(context && { context }) };
+}
+
+const unique = (config, name) => { if (config.models.some(m => m.name === name)) throw new Error(`There is already a model called ${name}`); };
+
 export function add(config, { name, url, model, key = null, format = "openai", context = null }) {
-  if (!/^[a-z0-9][a-z0-9._-]{0,39}$/i.test(name ?? "")) throw new Error("Give the model a short name made of letters, numbers, dots and dashes");
-  if (config.models.some(m => m.name === name)) throw new Error(`There is already a model called ${name}`);
-  if (!/^https?:\/\//.test(url ?? "") || !URL.canParse(url)) throw new Error("The address must start with http:// or https://");
-  if (!model) throw new Error("Say which model to ask for, for example --model gpt-5");
-  if (!["claude", "openai"].includes(format)) throw new Error("The format is claude or openai");
-  if (key && !/^[A-Z_][A-Z0-9_]*$/.test(key)) throw new Error("--key takes the name of an environment variable, such as OPENAI_API_KEY, not the key itself");
-  if (context !== null && !(Number.isInteger(context) && context > 0)) throw new Error("The context size is a number of tokens");
-  return { ...config, models: [...config.models, { name, format, url: url.replace(/\/+$/, ""), model, key, on: true, ...(context && { context }) }] };
+  unique(config, name);
+  return { ...config, models: [...config.models, check({ name, format, url, model, key, on: true, context })] };
+}
+
+export function addClaude(config) {
+  unique(config, "claude");
+  return { ...config, models: [...config.models, defaults().models[0]] };
+}
+
+export function update(config, name, changes) {
+  const i = find(config, name), old = config.models[i];
+  if (usesClaudeLogin(old)) throw new Error(`${name} uses your Claude sign-in, so there is nothing to edit`);
+  const allowed = Object.fromEntries(["name", "url", "model", "format", "context"].filter(k => k in changes).map(k => [k, changes[k]]));
+  const next = check({ ...old, ...allowed });
+  if (next.name !== name) unique(config, next.name);
+  return { ...config, judge: config.judge === name ? next.name : config.judge, models: config.models.map((m, j) => j === i ? next : m) };
 }
 
 export const state = (model, env = process.env) =>

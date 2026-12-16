@@ -18,12 +18,18 @@ git clone https://github.com/rg1989/backstop && cd backstop && npm link
 backstop claude
 ```
 
-That starts Claude Code through backstop. Plain `claude` is not changed.
+The first time, a short setup opens in your browser. After that, Claude Code starts right away. Plain `claude` is not changed.
 
-The list starts with Claude, DeepSeek and GLM:
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/setup-dark.png">
+  <img src="docs/images/setup-light.png" width="520" alt="The first setup step, Connect your models. Claude is signed in, keys for Gemini and GLM were found in the shell, and the other providers have a field to paste a key.">
+</picture>
 
-- **Claude** uses the sign-in Claude Code already has. If you turn Claude off, you don't need a Claude account.
-- **The others** need an API key in an environment variable, such as `DEEPSEEK_API_KEY` or `ZAI_API_KEY`. Models without a key are skipped.
+1. **Connect:** tick the models you want and paste their API keys. Each one is tested before you go on.
+2. **Order:** drag them into the order you want.
+3. **Start:** Claude Code opens in your terminal.
+
+Claude uses the sign-in Claude Code already has. If you leave Claude out, you don't need a Claude account. API keys that are already in your shell, such as `ZAI_API_KEY`, are found for you.
 
 ## Settings page
 
@@ -33,12 +39,15 @@ backstop ui
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/settings-dark.png">
-  <img src="docs/images/settings-light.png" width="600" alt="The settings page: five models in order, each with a checkbox, its state and up and down arrows. Below are the model that checks polite refusals and a list of recent switches.">
+  <img src="docs/images/settings-light.png" width="600" alt="The settings page: four models in order, each with its state, a test button, an edit button and a switch. Below are the settings and a list of recent switches.">
 </picture>
 
 *Shown with sample data.*
 
-Drag a model, or use its arrows, to change the order. The checkbox turns it on or off. Below the list you choose what checks for polite refusals, and see which models were skipped and why.
+- **Order:** drag a model. With the keyboard: Space, the arrow keys, then Space again.
+- **Keys and models:** the pencil changes a model's key, name, address or limit. The lightning bolt tests it.
+- **Polite refusals:** choose what checks for them.
+- **Recent switches:** which models were skipped, and why.
 
 Changes apply to the next message, also in sessions that are already open.
 
@@ -63,7 +72,9 @@ Changes apply to the next message, also in sessions that are already open.
 | `backstop on claude` | Uses Claude again |
 | `backstop add gemini` | Adds a model backstop knows: `gemini`, `openai`, `openrouter`, `deepseek`, `glm` or `claude` |
 | `backstop add ollama --model NAME` | Adds a local Ollama model |
-| `backstop remove gemini` | Takes Gemini off the list |
+| `backstop key gemini` | Saves an API key for Gemini. You paste it when asked, and it stays hidden |
+| `backstop key gemini --forget` | Deletes the saved key |
+| `backstop remove gemini` | Takes Gemini off the list and deletes its saved key |
 
 ### Check refusals and history
 
@@ -86,7 +97,7 @@ backstop add mine --url http://localhost:8080 --model my-model --format claude -
 | `--url` | The provider's address |
 | `--model` | The model to ask for |
 | `--format` | `claude` or `openai`. The default is `openai` |
-| `--key` | The name of the environment variable that holds the key, never the key itself |
+| `--key` | The name of the environment variable that holds the key, never the key itself. To save a key instead, run `backstop key mine` |
 | `--context` | The model's limit in tokens. backstop skips it when a conversation is longer |
 
 ## What counts as a failure
@@ -116,16 +127,20 @@ Some models refuse in an ordinary reply, such as "I can't help with that". By de
 - Replies are held until complete, so they appear all at once.
 - A model that quietly skips part of a task is not noticed.
 - backstop never rewords your request. Each provider's terms still apply to what you send.
-- Tested live with GLM and Gemini. Claude, DeepSeek and OpenAI are covered by automated tests with simulated replies so far.
+- Tested live with Claude, GLM and Gemini. DeepSeek, OpenAI, OpenRouter and Ollama are covered by automated tests with simulated replies so far.
 - Anthropic does not support using Claude Code with other companies' models, so an update may break this.
 
 ## Security
 
 - It listens on your computer only and turns away requests from other websites.
-- It stores the names of your key variables, never the keys.
+- Saved API keys go into the macOS Keychain. On other systems they go into `~/.config/backstop/keys.json`, which only your user account can read.
+- The settings page never shows a saved key again, and loads nothing from the internet.
+- While backstop runs, other user accounts on the same computer can reach it too. On a shared computer, close it when you are done.
 - Your Claude sign-in and account id are sent to Anthropic only.
 - The log holds the time, the model and a reason code. It never holds prompts or replies.
 
 Settings and log: `~/.config/backstop`. Design: [docs/design.md](docs/design.md). Tests: `npm test`.
+
+The page is built with React and [shadcn/ui](https://ui.shadcn.com) into one file, `src/page.html`, so using backstop needs no build. To change it, edit `ui/` and run `npm install && npm run build` there.
 
 The refusal codes were gathered from provider documentation and from [magpie](https://github.com/yetone/magpie) (MIT).

@@ -10,7 +10,7 @@ const bin = fileURLToPath(new URL("../bin/backstop.mjs", import.meta.url));
 function home(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bs-"));
   t.after(() => fs.rmSync(dir, { recursive: true }));
-  return (args, env = {}) => spawnSync(process.execPath, [bin, ...args], { encoding: "utf8", env: { PATH: process.env.PATH, HOME: dir, BACKSTOP_HOME: dir, ...env } });
+  return Object.assign((args, env = {}) => spawnSync(process.execPath, [bin, ...args], { encoding: "utf8", env: { PATH: process.env.PATH, HOME: dir, BACKSTOP_HOME: dir, BACKSTOP_KEYS: "file", ...env } }), { dir });
 }
 
 test("list, move, off and on", t => {
@@ -59,4 +59,22 @@ test("no Claude account is needed when Claude is not on the list", t => {
   assert.equal(run(["claude"], env).stdout.trim(), "token=", "with Claude on the list, its own sign-in is used");
   run(["off", "claude"]);
   assert.equal(run(["claude"], env).stdout.trim(), "token=backstop");
+});
+
+test("backstop key saves a piped key without showing it, and forgets it", t => {
+  const run = home(t);
+  const key = (args, input) => spawnSync(process.execPath, [bin, "key", ...args], { encoding: "utf8", input, env: { PATH: process.env.PATH, HOME: run.dir, BACKSTOP_HOME: run.dir, BACKSTOP_KEYS: "file" } });
+  const r = key(["deepseek"], "cli-secret-123\n");
+  assert.match(r.stdout, /deepseek .*ready/);
+  assert.ok(!(r.stdout + r.stderr).includes("cli-secret"));
+  assert.match(key(["deepseek", "--forget"]).stdout, /needs DEEPSEEK_API_KEY/);
+  assert.equal(key(["deepseek"], "").status, 1);
+});
+
+test("setup never holds up Claude Code in a script", t => {
+  const run = home(t);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bs-bin-"));
+  t.after(() => fs.rmSync(dir, { recursive: true }));
+  fs.writeFileSync(path.join(dir, "claude"), "#!/bin/sh\necho started\n", { mode: 0o755 });
+  assert.equal(run(["claude", "-p", "x"], { PATH: `${dir}:${process.env.PATH}` }).stdout.trim(), "started");
 });

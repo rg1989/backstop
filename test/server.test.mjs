@@ -1,6 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { createServer } from "../src/server.mjs";
 import { readReply, toSse } from "../src/reply.mjs";
 
@@ -216,4 +219,107 @@ test("Claude gets the request untouched, with its own sign-in, and its answer co
   const body = JSON.parse(sent.body);
   assert.equal(body.model, "claude-opus-5-5");
   assert.deepEqual([body.context_management, body.thinking, body.metadata], [{ edits: [] }, { type: "adaptive" }, { user_id: "account-7" }]);
+});
+
+// Keys and settings through the page. Uses a file in a temporary folder, never the real Keychain.
+const home = fs.mkdtempSync(path.join(os.tmpdir(), "bs-server-"));
+Object.assign(process.env, { BACKSTOP_HOME: home, BACKSTOP_KEYS: "file" });
+test.after(() => fs.rmSync(home, { recursive: true }));
+const poster = s => async (p, b) => { const r = await fetch(`${s.base}/backstop/${p}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(b) }); return { status: r.status, ...(await r.json()) }; };
+const stateOf = async s => (await fetch(`${s.base}/backstop/state`)).text();
+
+test("a key saved on the page is used for the next message and never shown again", async t => {
+  const s = await setup(t, { a: [answer("a")] }, { a: { key: "PAGE_KEY" } });
+  const post = poster(s);
+  assert.equal((await post("key", { name: "a", value: "page-secret-123" })).status, 200);
+  const text = await stateOf(s);
+  assert.ok(!text.includes("page-secret"));
+  assert.equal(JSON.parse(text).models[0].keySource, "saved");
+  await s.ask();
+  assert.equal(s.seen[0].headers.authorization, "Bearer page-secret-123");
+  await post("key", { name: "a", value: null });
+  assert.equal(JSON.parse(await stateOf(s)).models[0].keySource, "shell");
+});
+
+test("models can be added, edited and removed on the page", async t => {
+  const s = await setup(t, { a: [answer("a")] });
+  const post = poster(s);
+  assert.equal((await post("add", { preset: "deepseek", apiKey: "deep-secret-1" })).status, 200);
+  assert.equal((await post("edit", { name: "deepseek", changes: { model: "deepseek-flash", context: 5000 } })).status, 200);
+  let m = JSON.parse(await stateOf(s)).models[1];
+  assert.deepEqual([m.name, m.model, m.context, m.state, m.keySource], ["deepseek", "deepseek-flash", 5000, "ready", "saved"]);
+  assert.equal((await post("edit", { name: "deepseek", changes: { url: "nope" } })).status, 400);
+  await post("remove", { name: "deepseek" });
+  assert.equal(JSON.parse(await stateOf(s)).models.length, 1);
+});
+
+test("a model that can't be added leaves no key behind", async t => {
+  const s = await setup(t, { a: [answer("a")] });
+  const r = await poster(s)("add", { name: "x", url: "bad", model: "m", apiKey: "orphan-secret-1" }); // gitleaks:allow (made up)
+  assert.equal(r.status, 400);
+  assert.ok(!JSON.stringify(r).includes("orphan-secret"));
+  assert.ok(!fs.existsSync(path.join(home, "keys.json")) || !fs.readFileSync(path.join(home, "keys.json"), "utf8").includes("orphan"));
+});
+
+test("a model can be tested, and the provider's own words are shown but not logged", async t => {
+  const s = await setup(t, { a: [{ body: JSON.stringify(msg(say("OK"))) }], b: [error(402, "billing", "Insufficient Balance")] });
+  const post = poster(s);
+  assert.equal((await post("test", { name: "a" })).ok, true);
+  const bad = await post("test", { name: "b" });
+  assert.equal(bad.ok, false); assert.match(bad.why, /quota/); assert.equal(bad.said, "Insufficient Balance");
+  assert.equal(s.log.length, 0);
+});
+
+test("the page's script runs under a strict policy", async t => {
+  const s = await setup(t, { a: [answer("a")] });
+  const policy = (await fetch(s.base)).headers.get("content-security-policy");
+  assert.match(policy, /script-src 'sha256-/);
+  assert.ok(!/script-src[^;]*unsafe/.test(policy));
+});
+
+test("first-run setup shows which keys are already there, and is remembered once done", async t => {
+  const s = await setup(t, { a: [answer("a")] }, { a: { key: "GEMINI_API_KEY" } });
+  let st = JSON.parse(await stateOf(s));
+  assert.equal(st.setup, false);
+  assert.equal(st.presets.find(p => p.name === "gemini").found, "shell");
+  assert.equal(st.presets.find(p => p.name === "openai").found, null);
+  await poster(s)("setup", { done: true });
+  st = JSON.parse(await stateOf(s));
+  assert.equal(st.setup, true);
+});
+
+test("setup puts the chosen models in the chosen order", async t => {
+  const s = await setup(t, { a: [answer("a")], b: [answer("b")], c: [answer("c")] });
+  assert.equal((await poster(s)("order", { names: ["c", "a", "b"] })).status, 200);
+  assert.deepEqual(JSON.parse(await stateOf(s)).models.map(m => m.name), ["c", "a", "b"]);
+  assert.equal((await poster(s)("order", { names: ["c", "a"] })).status, 400, "no model may get lost");
+  assert.equal((await poster(s)("order", { names: ["c", "a", "a"] })).status, 400);
+});
+
+test("removing a model deletes its saved key, unless another model uses it", async t => {
+  const s = await setup(t, { a: [answer("a")] });
+  const post = poster(s), keys = () => fs.readFileSync(path.join(home, "keys.json"), "utf8");
+  await post("add", { preset: "glm", apiKey: "shared-secret-1" });
+  await post("add", { preset: "glm", name: "glm-fast", model: "glm-5.3-flash" });
+  await post("remove", { name: "glm" });
+  assert.match(keys(), /shared-secret-1/);
+  await post("remove", { name: "glm-fast" });
+  assert.ok(!keys().includes("shared-secret-1"));
+});
+
+test("a second account with the same provider keeps its own key", async t => {
+  const s = await setup(t, { a: [answer("a")] });
+  const post = poster(s);
+  await post("add", { preset: "openai", apiKey: "account-one-1" });
+  await post("add", { preset: "openai", name: "openai-work", apiKey: "account-two-2" });
+  const models = JSON.parse(await stateOf(s)).models;
+  assert.notEqual(models[1].key, models[2].key);
+  assert.match(fs.readFileSync(path.join(home, "keys.json"), "utf8"), /account-one-1.*account-two-2/);
+});
+
+test("pasting a key for one account leaves a typed error readable", async t => {
+  const s = await setup(t, { a: [answer("a")] });
+  const r = await poster(s)("add", { preset: "openrouter", apiKey: "two words here" });
+  assert.equal(r.status, 400); assert.match(r.error.message, /API key/);
+  assert.equal(JSON.parse(await stateOf(s)).models.length, 1, "nothing half-added");
 });

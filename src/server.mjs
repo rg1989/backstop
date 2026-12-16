@@ -1,11 +1,13 @@
 // The local server: sends each request down the list until a model gives a real answer.
 import http from "node:http";
 import fs from "node:fs";
-import { randomUUID } from "node:crypto";
+import { execFile } from "node:child_process";
+import { createHash, randomUUID } from "node:crypto";
 import { readReply, verdict, toSse } from "./reply.mjs";
 import { toOpenai, fromOpenai } from "./openai.mjs";
 import { politeNo } from "./judge.mjs";
-import { move, setOn, setJudge, state, usesClaudeLogin } from "./config.mjs";
+import { add, addClaude, find, move, order, presets, remove, setOn, setJudge, state, update, usesClaudeLogin } from "./config.mjs";
+import { forgetUnused, place, setKey, withSaved } from "./keys.mjs";
 
 const NOTICE = "↪ backstop: ";
 const REFUSED = new Set(["refusal", "unknown", "empty"]); // about the request, so the session moves for good
@@ -82,18 +84,18 @@ function restUntil(kind, headers) {
 
 const errorBody = (type, message) => JSON.stringify({ type: "error", error: { type, message } });
 
-export function createServer({ load, save, env = process.env, log, readLog, pingMs = 10_000, retryMs = 1000 }) {
+export function createServer({ load, save, env: shell = process.env, log, readLog, clearLog = () => {}, pingMs = 10_000, retryMs = 1000 }) {
   const sessions = new Map(), resting = new Map();
   let lastList = "";
 
   function currentConfig() {
-    const config = load(), list = JSON.stringify(config.models);
+    const config = load(), list = JSON.stringify([config.models, config.saved]);
     if (list !== lastList) { sessions.clear(); resting.clear(); lastList = list; } // the user changed the list: start from the top
     return config;
   }
 
-  async function walk(request, ctx) {
-    const config = currentConfig();
+  async function walk(request, incoming) {
+    const config = currentConfig(), env = withSaved(config, shell), ctx = { ...incoming, env };
     const id = ctx.headers["x-claude-code-session-id"] ?? request.metadata?.user_id ?? "";
     if (!sessions.has(id)) sessions.set(id, { stay: null, refused: new Set(), last: null });
     const session = sessions.get(id);
@@ -155,7 +157,7 @@ export function createServer({ load, save, env = process.env, log, readLog, ping
       res.write('event: ping\ndata: {"type":"ping"}\n\n');
     }, pingMs);
     let result;
-    try { result = await walk(request, { env, headers: req.headers, query, signal: gone.signal }); }
+    try { result = await walk(request, { headers: req.headers, query, signal: gone.signal }); }
     finally { clearInterval(timer); }
     const { model, reply, notice } = result;
     const limits = [...reply.headers].filter(([k]) => /^(anthropic-ratelimit|request-id|retry-after|x-should-retry)/.test(k));
@@ -178,11 +180,63 @@ export function createServer({ load, save, env = process.env, log, readLog, ping
     res.end(body);
   }
 
+  // Each returns the new settings. A key is only saved once everything else about the model is accepted.
   const actions = {
     move: (c, b) => move(c, b.name, b.place),
+    order: (c, b) => order(c, b.names),
+    setup: (c, b) => ({ ...c, setup: b.done === true }),
     on: (c, b) => setOn(c, b.name, b.on === true),
     judge: (c, b) => setJudge(c, b.name),
+    remove: (c, b) => forgetUnused(remove(c, b.name)),
+    key: (c, b) => setKey(c, b.name, b.value ?? null),
+    add: (c, b) => {
+      if (b.preset === "claude") return addClaude(c);
+      const known = Object.hasOwn(presets, b.preset ?? "") ? presets[b.preset] : {};
+      const given = Object.fromEntries(Object.entries(b).filter(([, v]) => v !== "" && v !== undefined));
+      // A second account with the same provider gets a key of its own.
+      const key = b.apiKey && c.models.some(m => m.key === known.key) ? null : known.key;
+      const name = given.name ?? b.preset, next = add(c, { ...known, key, ...given, name });
+      return b.apiKey ? setKey(next, name, b.apiKey) : next;
+    },
+    edit: (c, b) => {
+      const next = update(c, b.name, b.changes ?? {});
+      return b.apiKey ? setKey(next, b.changes?.name ?? b.name, b.apiKey) : next;
+    },
   };
+
+  // Asks one model for a word, so you know its key and address really work.
+  async function tryOut(name) {
+    const config = currentConfig(), model = config.models[find(config, name)], began = Date.now();
+    if (usesClaudeLogin(model)) throw new Error("Claude's sign-in can only be tested from Claude Code");
+    const reply = await send(model, { model: model.model, max_tokens: 2000, messages: [{ role: "user", content: "Reply with the word OK." }] }, { env: withSaved(config, shell), headers: {}, signal: AbortSignal.timeout(60_000) })
+      .catch(() => ({ status: 504, error: { type: "no_answer", message: "No answer within a minute" } }));
+    const { ok, why } = verdict(reply);
+    return { ok, why, said: ok ? null : String(reply.error?.message ?? "").slice(0, 300), ms: Date.now() - began };
+  }
+
+  // Whether Claude Code is signed in. Only yes or no leaves this function.
+  const claudeSignedIn = () => new Promise(ok => execFile("claude", ["auth", "status"], { timeout: 10_000 }, (_, out) => {
+    try { ok(JSON.parse(out).loggedIn === true); } catch { ok(null); } // null: can't tell
+  }));
+
+  function overview() {
+    const config = currentConfig(), env = withSaved(config, shell);
+    const source = key => !key || !env[key] ? null : config.saved?.[key] ? "saved" : "shell";
+    return {
+      setup: config.setup === true, judge: config.judge, place: place(), log: readLog().slice(-50).reverse(),
+      presets: Object.entries(presets).map(([name, p]) => ({ name, label: p.label, url: p.url, model: p.model ?? "", format: p.format, needsKey: Boolean(p.key), keys: p.keys ?? null, found: source(p.key) })),
+      models: config.models.map(m => ({ name: m.name, model: m.model, url: m.url, format: m.format, context: m.context ?? null, on: m.on, state: state(m, env),
+        login: usesClaudeLogin(m), key: m.key, keySource: source(m.key) })),
+    };
+  }
+
+  // The page is one file. Its scripts are allowed by their fingerprints, so nothing else can run in it.
+  function sendPage(res) {
+    const html = fs.readFileSync(page, "utf8");
+    const scripts = [...html.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)].map(([, code]) => `'sha256-${createHash("sha256").update(code).digest("base64")}'`);
+    res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "referrer-policy": "no-referrer",
+      "content-security-policy": `default-src 'none'; script-src ${scripts.join(" ")}; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'` }).end(html);
+  }
 
   return http.createServer(async (req, res) => {
     const json = (status, value) => res.writeHead(status, { "content-type": "application/json" }).end(typeof value === "string" ? value : JSON.stringify(value));
@@ -190,20 +244,21 @@ export function createServer({ load, save, env = process.env, log, readLog, ping
       const { host = "", origin } = req.headers;
       if (!/^(localhost|127\.0\.0\.1)(:\d+)?$/.test(host) || (origin && origin !== `http://${host}`)) return json(403, errorBody("forbidden", "backstop only answers this computer"));
       const { pathname, search } = new URL(req.url, "http://localhost");
-      if (req.method === "GET" && pathname === "/") return res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "default-src 'self' 'unsafe-inline'; frame-ancestors 'none'" }).end(fs.readFileSync(page));
-      if (req.method === "GET" && pathname === "/backstop/state") {
-        const config = currentConfig();
-        return json(200, { judge: config.judge, log: readLog().slice(-30).reverse(),
-          models: config.models.map(m => ({ name: m.name, model: m.model ?? "your Claude sign-in", on: m.on, state: state(m, env), canJudge: Boolean(m.model) })) });
-      }
+      if (req.method === "GET" && pathname === "/") return sendPage(res);
+      if (req.method === "GET" && pathname === "/backstop/state") return json(200, overview());
       if (req.method !== "POST") return json(404, errorBody("not_found_error", "Not found"));
       let raw = ""; req.setEncoding("utf8"); for await (const chunk of req) raw += chunk;
       let body;
       try { body = JSON.parse(raw); } catch { return json(400, errorBody("invalid_request_error", "The body is not JSON")); }
       if (pathname === "/v1/messages") return await messages(req, res, body, search);
-      const action = pathname.startsWith("/backstop/") && Object.hasOwn(actions, pathname.slice(10)) && actions[pathname.slice(10)];
-      if (!action) return json(404, errorBody("not_found_error", "Not found")); // count_tokens too: Claude Code then estimates
-      try { save(action(currentConfig(), body)); } catch (e) { return json(400, errorBody("invalid_request_error", e.message)); }
+      const name = pathname.startsWith("/backstop/") ? pathname.slice(10) : "";
+      try {
+        if (name === "test") return json(200, await tryOut(body.name));
+        if (name === "claude-status") return json(200, { signedIn: await claudeSignedIn() });
+        if (name === "clear-log") { clearLog(); return json(200, { ok: true }); }
+        if (!Object.hasOwn(actions, name)) return json(404, errorBody("not_found_error", "Not found")); // count_tokens too: Claude Code then estimates
+        save(actions[name](currentConfig(), body));
+      } catch (e) { return json(400, errorBody("invalid_request_error", e.message)); }
       json(200, { ok: true });
     } catch (e) {
       if (res.destroyed) return;

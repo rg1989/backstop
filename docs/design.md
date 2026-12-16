@@ -20,10 +20,12 @@ Anything else goes to the next model.
 | `src/judge.mjs` | Spot a polite no: wording first, then a model you choose |
 | `src/config.mjs` | The list of models, shared by the page and the terminal |
 | `src/server.mjs` | Local server: walks the list, serves the settings page |
-| `src/page.html` | Settings page |
+| `src/keys.mjs` | API keys: macOS Keychain, or a private file elsewhere |
+| `ui/` | Source of the settings page and the first setup (React, shadcn/ui) |
+| `src/page.html` | The built page, one file |
 | `bin/backstop.mjs` | Terminal commands |
 
-No dependencies, Node 20 or later.
+Nothing to install to run it, Node 20 or later. Only `ui/` has packages, and only to build the page.
 
 ## Behaviour
 - **Holding:** a reply is held until it is complete. Pings keep the connection open meanwhile.
@@ -38,7 +40,8 @@ No dependencies, Node 20 or later.
 
 ## Security
 - Listens on 127.0.0.1 only. Rejects other Host names and other sites' Origins.
-- The config holds names of environment variables, never keys.
+- The config holds names of keys, never keys. A saved key is used before one from the shell.
+- The page's scripts are allowed by fingerprint, so no other script can run in it.
 - The agent's own sign-in and account id go to Anthropic only.
 - The log holds time, model and reason code. Never prompts or replies.
 

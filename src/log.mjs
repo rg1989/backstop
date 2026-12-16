@@ -15,3 +15,5 @@ export function log(entry) {
   const all = readLog();
   if (all.length > 400) fs.writeFileSync(file(), all.slice(-200).map(e => JSON.stringify(e) + "\n").join(""), { mode: 0o600 });
 }
+
+export const clearLog = () => fs.rmSync(file(), { force: true });

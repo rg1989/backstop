@@ -1,5 +1,7 @@
 node_modules/
+dist/
 .env*
 *.log
 *.jsonl
 .DS_Store
+keys.json
