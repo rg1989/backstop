@@ -16,7 +16,8 @@ const HELP = `backstop: when one model refuses, the next one on your list carrie
   backstop on NAME           use a model
   backstop off NAME          skip a model
   backstop add NAME          add one: ${Object.keys(config.presets).join(", ")}
-                             or any other with --url --model --key --format --context
+                             (ollama also needs --model), or any other with
+                             --url --model --key --format --context
   backstop remove NAME       take one off the list
   backstop judge NAME        let this model spot polite refusals ("off" to stop)
   backstop log               show recent switches
